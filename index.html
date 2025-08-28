@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Alphabet Solitaire - Listen & Match</title>
+<style>
+  :root{
+    --pink-start:#ffffff;
+    --pink-end:#ffc0cb;
+    --green-end:#16a34a;
+    --card-w:96px;
+    --card-h:140px;
+  }
+  *{box-sizing:border-box}
+  body{ margin:0; font-family:Inter, Arial, sans-serif; background:#f4f6f8; color:#111; display:flex; justify-content:center; padding:24px; min-height:100vh; }
+  /* screens */
+  .screen{ width:100%; max-width:1200px; }
+  #startScreen{ display:flex; flex-direction:column; gap:14px; align-items:flex-start; padding:36px; }
+  #gameScreen{ display:none; padding:18px; }
+  h1{ margin:0; font-size:26px; }
+  p{ margin:0; color:#374151; max-width:820px; }
+  .btn{ background:#0d6efd; color:#fff; border:0; padding:10px 14px; border-radius:8px; cursor:pointer; font-size:15px;}
+  /* layout */
+  .game-header{ display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:12px; }
+  .game-main{ display:flex; gap:20px; align-items:flex-start; }
+  /* letters grid responsive */
+  #lettersContainer{
+    display:grid;
+    grid-template-columns: repeat(auto-fit, minmax(var(--card-w), 1fr));
+    gap:10px;
+    width: min(820px, 68vw);
+    justify-items:center;
+  }
+  .letter-card{
+    width:var(--card-w); height:var(--card-h); border-radius:12px;
+    background: linear-gradient(180deg, var(--pink-start) 0%, var(--pink-end) 100%);
+    display:flex; justify-content:center; align-items:center; font-size:48px; font-weight:800;
+    position:relative; user-select:none; box-shadow:0 6px 14px rgba(2,6,23,0.06);
+  }
+  .letter-card .corner{ position:absolute; font-size:13px; color:#374151; font-weight:700; text-transform:lowercase; }
+  .corner.tl{ top:8px; left:8px; }
+  .corner.br{ bottom:8px; right:8px; }
+  /* deck area to the right */
+  #deckArea{ width: calc(var(--card-w) + 28px); display:flex; flex-direction:column; align-items:center; gap:12px; }
+  #deck{ width:var(--card-w); height:var(--card-h); position:relative; }
+  .sound-card{
+    width:var(--card-w); height:var(--card-h); border-radius:12px; background:var(--green-end);
+    color:#fff; display:flex; flex-direction:column; justify-content:center; align-items:center; font-size:36px;
+    position:absolute; left:0; top:0; box-shadow:0 8px 20px rgba(16,24,40,0.12); cursor:grab; user-select:none;
+  }
+  .sound-card .small{ font-size:10px; margin-top:6px; color:#fff; text-align:center; }
+  #restartBtn{ padding:6px 12px; font-size:14px; border-radius:8px; }
+  #goodJob{
+    display:none; position:fixed; top:12%; left:50%; transform:translateX(-50%); font-size:clamp(36px,8vw,96px);
+    color:var(--green-end); font-weight:900; z-index:40; text-shadow:0 10px 40px rgba(16,185,129,0.18); pointer-events:none;
+  }
+  canvas#confetti{ position:fixed; inset:0; pointer-events:none; z-index:20; }
+  @media(max-width:880px){ .game-main{ flex-direction:column; align-items:center; } #deckArea{ order:2; } }
+</style>
+</head>
+<body>
+  <!-- START SCREEN: SOLO ESTO -->
+  <main id="startScreen" class="screen" aria-hidden="false">
+    <h1>Alphabet Solitaire - Listen & Match</h1>
+    <p>Drag the sound card (🔊) to the matching letter card. Click the sound card to hear the pronunciation in Spanish. Click Start to begin.</p>
+    <button id="startBtn" class="btn" type="button">Start</button>
+  </main>
+
+  <!-- GAME SCREEN -->
+  <section id="gameScreen" class="screen" aria-hidden="true">
+    <div class="game-header">
+      <h2 class="game-title">Alphabet Solitaire</h2>
+      <!-- Restart solo aquí -->
+      <button id="restartBtn" class="btn" type="button">Restart</button>
+    </div>
+
+    <div class="game-main">
+      <div id="lettersContainer" aria-live="polite" role="list"></div>
+
+      <aside id="deckArea" aria-label="Sound deck">
+        <div id="deck" role="list"></div>
+      </aside>
+    </div>
+  </section>
+
+  <div id="goodJob" aria-hidden="true">GOOD JOB!</div>
+  <canvas id="confetti"></canvas>
+
+<script>
+document.addEventListener('DOMContentLoaded', ()=>{
+
+  // pronunciations mapping (used only by speech, NOT displayed)
+  const alphabet = {
+    "A":"a","B":"bé","C":"ce","D":"dé","E":"é","F":"éfe","G":"gé","H":"hache",
+    "I":"í","J":"jota","K":"ká","L":"e le","M":"é me","N":"éne","Ñ":"é ñe",
+    "O":"ó","P":"pé","Q":"q","R":"erre","S":"ése","T":"té","U":"ú",
+    "V":"ú ve","W":"doble ú ve","X":"equis","Y":"ye","Z":"zeta"
+  };
+
+  const startScreen = document.getElementById('startScreen');
+  const gameScreen  = document.getElementById('gameScreen');
+  const startBtn    = document.getElementById('startBtn');
+  const restartBtn  = document.getElementById('restartBtn');
+  const lettersContainer = document.getElementById('lettersContainer');
+  const deckEl = document.getElementById('deck');
+  const goodJobEl = document.getElementById('goodJob');
+  const confettiCv = document.getElementById('confetti');
+  const ctx = confettiCv.getContext('2d');
+
+  let letters = Object.keys(alphabet);
+  let matches = 0;
+
+  // show/hide helpers
+  function showStart(){ startScreen.style.display='flex'; startScreen.setAttribute('aria-hidden','false'); gameScreen.style.display='none'; gameScreen.setAttribute('aria-hidden','true'); goodJobEl.style.display='none'; }
+  function showGame(){ startScreen.style.display='none'; startScreen.setAttribute('aria-hidden','true'); gameScreen.style.display='block'; gameScreen.setAttribute('aria-hidden','false'); }
+
+  startBtn.addEventListener('click', ()=>{ startGame(); });
+  restartBtn.addEventListener('click', ()=>{ stopConfetti(); startGame(); });
+
+  function startGame(){
+    showGame();
+    initGame();
+  }
+
+  function initGame(){
+    lettersContainer.innerHTML = '';
+    deckEl.innerHTML = '';
+    matches = 0;
+    stopConfetti();
+    goodJobEl.style.display='none';
+
+    const shuffledLetters = shuffle(letters.slice());
+    const shuffledDeck = shuffle(letters.slice());
+
+    // create letter cards
+    shuffledLetters.forEach(letter => {
+      const card = document.createElement('div');
+      card.className = 'letter-card';
+      card.dataset.letter = letter;
+      card.innerHTML = `<div class="corner tl">${letter.toLowerCase()}</div>${letter}<div class="corner br">${letter.toLowerCase()}</div>`;
+      card.addEventListener('dragover', e => e.preventDefault());
+      card.addEventListener('drop', handleDrop);
+      lettersContainer.appendChild(card);
+    });
+
+    // create sound cards stacked: last appended is top (visible)
+    shuffledDeck.forEach((letter, idx) => {
+      const c = document.createElement('div');
+      c.className = 'sound-card';
+      c.dataset.letter = letter;
+      c.style.top = `${idx * 3}px`;
+      c.style.left = `${idx * 2}px`;
+      c.style.zIndex = 100 + (shuffledDeck.length - idx);
+      c.innerHTML = `🔊<div class="small">Education By Teachers</div>`;
+      c.draggable = true;
+      c.addEventListener('dragstart', soundDragStart);
+      c.addEventListener('click', (ev) => {
+        // only respond if this is the top card
+        if (deckEl.lastElementChild === c) playSound(letter);
+      });
+      deckEl.appendChild(c);
+    });
+
+    // hide all but the top card
+    updateTopCard();
+  }
+
+  function updateTopCard(){
+    const cards = Array.from(deckEl.querySelectorAll('.sound-card'));
+    cards.forEach((card, i) => {
+      if (card === deckEl.lastElementChild){
+        card.style.display = 'flex';
+        card.style.opacity = '1';
+        card.style.pointerEvents = 'auto';
+      } else {
+        card.style.display = 'none';
+        card.style.opacity = '0.35';
+        card.style.pointerEvents = 'none';
+      }
+    });
+  }
+
+  function soundDragStart(e){
+    // ensure only top card can be dragged
+    const top = deckEl.lastElementChild;
+    const source = e.target.closest('.sound-card');
+    if (!top || source !== top){
+      e.preventDefault();
+      return;
+    }
+    e.dataTransfer.setData('text/plain', top.dataset.letter);
+    e.dataTransfer.effectAllowed = 'move';
+  }
+
+  function handleDrop(e){
+    e.preventDefault();
+    const draggedLetter = e.dataTransfer.getData('text/plain');
+    if (!draggedLetter) return;
+    const target = e.currentTarget; // reliable
+    const targetLetter = target.dataset.letter;
+    if (draggedLetter === targetLetter){
+      // correct
+      target.style.background = `linear-gradient(180deg, var(--pink-start) 0%, var(--green-end) 100%)`;
+      target.style.color = '#fff';
+      // remove top card
+      const top = deckEl.lastElementChild;
+      if (top && top.dataset.letter === draggedLetter) {
+        deckEl.removeChild(top);
+      } else {
+        // fallback: find and remove matching if needed
+        const found = deckEl.querySelector(`.sound-card[data-letter="${draggedLetter}"]`);
+        if (found) found.remove();
+      }
+      matches++;
+      updateTopCard();
+      if (matches === letters.length){
+        setTimeout(()=> showWin(), 250);
+      }
+    } else {
+      alert('Try again!');
+    }
+  }
+
+  function showWin(){
+    goodJobEl.style.display = 'block';
+    startConfetti();
+  }
+
+  // text-to-speech
+  function playSound(letter){
+    if (!letter) return;
+    const text = alphabet[letter];
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'es-ES';
+    u.rate = 0.8;
+    u.pitch = 1;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  }
+
+  // util shuffle
+  function shuffle(arr){
+    for (let i=arr.length-1;i>0;i--){
+      const j = Math.floor(Math.random()*(i+1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  // Confetti
+  let confettiRunning=false, confettiPieces=[], confettiRAF=null;
+  function startConfetti(){
+    if(confettiRunning) return;
+    confettiRunning = true;
+    resizeCanvas();
+    confettiPieces = createPieces(220);
+    (function loop(){
+      if(!confettiRunning) return;
+      ctx.clearRect(0,0,confettiCv.width, confettiCv.height);
+      for(const p of confettiPieces){
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI*2);
+        ctx.fillStyle = p.color;
+        ctx.fill();
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.02;
+        if(p.y > confettiCv.height + 20){
+          p.y = -10;
+          p.x = Math.random()*confettiCv.width;
+          p.vy = Math.random()*1 + 0.5;
+        }
+      }
+      confettiRAF = requestAnimationFrame(loop);
+    })();
+  }
+  function stopConfetti(){
+    confettiRunning = false;
+    if (confettiRAF) cancelAnimationFrame(confettiRAF);
+    ctx.clearRect(0,0,confettiCv.width, confettiCv.height);
+  }
+  function resizeCanvas(){ confettiCv.width = window.innerWidth; confettiCv.height = window.innerHeight; }
+  function createPieces(n){
+    const out=[];
+    for(let i=0;i<n;i++){
+      out.push({
+        x: Math.random()*confettiCv.width,
+        y: Math.random()*confettiCv.height - confettiCv.height,
+        r: Math.random()*5 + 2,
+        vx: (Math.random()-0.5)*1.5,
+        vy: Math.random()*1 + 0.5,
+        color: `hsl(${Math.floor(Math.random()*360)} 90% 55%)`
+      });
+    }
+    return out;
+  }
+
+  // ensure canvas sized
+  window.addEventListener('resize', resizeCanvas);
+
+  // start screen visible on load
+  showStart();
+
+}); // DOMContentLoaded end
+</script>
+</body>
+</html>
